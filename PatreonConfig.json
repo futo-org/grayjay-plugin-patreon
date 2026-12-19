@@ -7,7 +7,7 @@
 	"sourceUrl": "https://plugins.grayjay.app/Patreon/PatreonConfig.json",
 	"repositoryUrl": "https://gitlab.futo.org/videostreaming/plugins/patreon",
 	"scriptUrl": "./PatreonScript.js",
-	"version": 30,
+	"version": 31,
 
 	"iconUrl": "./patreon_logo.png",
 	"id": "aac9e9f0-24b5-11ee-be56-0242ac120002",
@@ -22,6 +22,12 @@
 		"patreon.com"
 	],
 	"changelog": {
+		"31": [
+			"Fix: Home showing no posts;",
+			"Fix: Video and audio post links without a title in the URL (patreon.com/posts/<id>) not opening;",
+			"Fix: Unsupported post types showing a generic error instead of a clear message;",
+			"Fix: Channel pages now show the actual error when Patreon's API fails;"
+		],
 		"30": [
 			"Fix: Opening posts (video, audio, image, embed, members-only) on desktop;",
 			"Fix: Comments failing to load;",
