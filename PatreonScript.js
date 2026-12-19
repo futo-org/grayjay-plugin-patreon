@@ -14,7 +14,7 @@ const BASE_URL_API = "https://www.patreon.com/api";
 const URL_SEARCH_CREATORS = BASE_URL_API + "/search";
 const URL_SEARCH_POSTS = BASE_URL_API + "/search_feed/v1/post";
 const URL_USER = BASE_URL_API + "/current_user";
-const URL_LAUNCHER_CARDS = BASE_URL_API + "/launcher/cards";
+const URL_STREAM = BASE_URL_API + "/stream";
 
 // Retry policy for transient HTTP failures (429 rate-limit, 5xx server errors).
 const HTTP_MAX_RETRIES = 3;
@@ -25,10 +25,7 @@ const HTTP_STATUS_FORBIDDEN = 403;
 
 // Page sizes per endpoint.
 const COMMENTS_PAGE_SIZE = 10;
-const HOME_PAGE_SIZE = 10;
-// launcher/cards returns ~1 card per page and ignores page[count]; merge several
-// links.next pages into one Grayjay page for a fuller Home feed.
-const HOME_PAGES_PER_FETCH = 3;
+const HOME_PAGE_SIZE = 20;
 const SEARCH_PAGE_SIZE = 20;
 const RECOMMENDATIONS_COUNT = 5;
 const COLLECTION_COUNT_PROBE_SIZE = 1;
@@ -191,9 +188,10 @@ class SearchContentPager extends ContentPager {
 //Home Pager
 class HomePager extends ContentPager {
 	constructor() {
-		const initialData = getMergedHomeContent();
+		const initialData = getHomeContent();
 		super(initialData.results, initialData.hasMore);
 		this.nextPageUrl = initialData.nextPageUrl;
+		this.pagePostIds = initialData.postIds;
 	}
 
 	nextPage() {
@@ -202,10 +200,11 @@ class HomePager extends ContentPager {
 			return this;
 		}
 
-		const newData = getMergedHomeContent(this.nextPageUrl);
+		const newData = getHomeContent(this.nextPageUrl, this.pagePostIds);
 		this.results = newData.results;
 		this.hasMore = newData.hasMore;
 		this.nextPageUrl = newData.nextPageUrl;
+		this.pagePostIds = newData.postIds;
 		return this;
 	}
 }
@@ -1098,96 +1097,57 @@ function toUnixSeconds(dateString) {
 }
 
 
-// Merges up to HOME_PAGES_PER_FETCH launcher/cards pages (followed via links.next)
-// into one Grayjay page; page[count] is server-ignored, so each page is ~1 card.
-function getMergedHomeContent(url) {
-	const results = [];
-	let nextPageUrl = url;
-	let hasMore = false;
-	for (let i = 0; i < HOME_PAGES_PER_FETCH; i++) {
-		const page = getHomeContent(nextPageUrl);
-		results.push(...page.results);
-		hasMore = page.hasMore;
-		nextPageUrl = page.nextPageUrl;
-		if (!nextPageUrl) break; // reached the end of the feed
-	}
-	return { results, hasMore, nextPageUrl };
-}
-
-// Function to get home content from launcher/cards API
-function getHomeContent(url) {
-	// url, when present, is a verbatim links.next cursor URL — never rebuild it.
-	const requestUrl = url || (URL_LAUNCHER_CARDS + "?" + buildQuery({
-		"include": "campaign.null,latest_posts,latest_posts.images.null,latest_posts.audio.null,latest_posts.attachments_media.null",
-		"fields[campaign]": "id,avatar_photo_image_urls,name,url,vanity,cover_photo_url_sizes,creation_count,currency,current_user_is_free_member,main_video_embed,main_video_url,offers_paid_membership,one_liner,pay_per_name,post_count,pledge_url,primary_theme_color,summary,is_monthly",
-		"fields[post]": "id,attachments_media,change_visibility_at,comment_count,content,content_json_string,content_teaser_text,current_user_can_comment,current_user_can_report,current_user_can_view,current_user_has_liked,created_at,current_user_comment_disallowed_reason,embed,is_new_to_current_user,image,images,is_paid,like_count,likes,patreon_url,pledge_url,post_file,post_type,post_metadata,preview_asset_type,published_at,teaser_text,thumbnail,title,upgrade_url,url,was_posted_by_campaign_owner,video_preview",
+/**
+ * Posts from followed creators, newest first (/api/launcher/cards returns 404 since Dec 2026).
+ * @param {string} [url] links.next of the previous page
+ * @param {Set<string>} [previousPostIds] the cursor is the last published_at and is inclusive,
+ *   so the previous page's boundary posts come back and are skipped
+ * @returns {{results: Array, hasMore: boolean, nextPageUrl: ?string, postIds: Set<string>}}
+ */
+function getHomeContent(url, previousPostIds) {
+	// url, when present, is a verbatim links.next cursor URL; never rebuild it.
+	const requestUrl = url || (URL_STREAM + "?" + buildQuery({
+		"include": "campaign,images,audio,attachments_media",
+		"fields[campaign]": "name,url,vanity,avatar_photo_url,avatar_photo_image_urls,patron_count",
+		"fields[post]": "attachments_media,comment_count,content,content_json_string,content_teaser_text,current_user_can_view,created_at,embed,image,images,is_paid,like_count,patreon_url,post_file,post_type,post_metadata,published_at,teaser_text,thumbnail,title,url,video_preview",
 		"fields[media]": "id,image_urls,display,download_url,metadata,file_name,state",
-		"filter[show_shop_posts]": "false",
+		"filter[is_following]": "true",
+		"page[count]": HOME_PAGE_SIZE,
 		"json-api-version": "1.0",
-		"json-api-use-default-includes": "false",
-		"page[count]": HOME_PAGE_SIZE
+		"json-api-use-default-includes": "false"
 	}));
-	
-	try {
-		const data = httpGET({
-			url: requestUrl,
-			useAuthenticated: true,
-			parseResponse: true
-		});
-	const contents = [];
 
-	// Build lookup maps for efficient access
+	const data = httpGET({
+		url: requestUrl,
+		useAuthenticated: true,
+		parseResponse: true
+	});
+
 	const includedMap = createIncludedLookupMap(data.included);
-	
-	// Extract campaigns and their posts
-	if (data.data) {
-		for (const card of data.data) {
-			if (card.type === "launcher-card" && card.attributes?.card_type === "campaign") {
-				// Get campaign from included data
-				const campaignId = card.relationships?.campaign?.data?.id;
-				const campaign = includedMap.get(`campaign:${campaignId}`);
-				
-				if (campaign) {
-					// Create campaign context for posts
-					const campaignContext = {
-						name: campaign.attributes?.name,
-						url: campaign.attributes?.url,
-						thumbnail: campaign.attributes?.avatar_photo_image_urls?.thumbnail,
-						subscribers: campaign.attributes?.patron_count || 0
-					};
-					
-					// Get latest posts for this campaign
-					const postIds = card.relationships?.latest_posts?.data || [];
-					for (const postRef of postIds) {
-						const post = includedMap.get(`post:${postRef.id}`);
-						if (post && post.attributes?.current_user_can_view) {
-							// Process post based on type
-							const content = processPost(post, includedMap, campaignContext);
-							if (content) {
-								contents.push(content);
-							}
-						}
-					}
-				}
-			}
+	const contents = [];
+	for (const post of data.data) {
+		if (previousPostIds?.has(post.id) || !post.attributes?.current_user_can_view) continue;
+
+		const campaign = includedMap.get("campaign:" + post.relationships?.campaign?.data?.id);
+		const campaignContext = {
+			name: campaign?.attributes?.name,
+			url: campaign?.attributes?.url,
+			thumbnail: campaign?.attributes?.avatar_photo_image_urls?.thumbnail || campaign?.attributes?.avatar_photo_url,
+			subscribers: campaign?.attributes?.patron_count || 0
+		};
+
+		const content = mapPostToPlatformContent(post, campaignContext, includedMap);
+		if (content) {
+			contents.push(content);
 		}
 	}
-	
-		return {
-			results: contents,
-			hasMore: !!data.links?.next,
-			nextPageUrl: data.links?.next || null
-		};
-	} catch (error) {
-		if (error instanceof CaptchaRequiredException) throw error;
-		trace("Failed to get home content: " + error.message);
-		return { results: [], hasMore: false, nextPageUrl: null };
-	}
-}
 
-// Unified post processing function
-function processPost(post, includedMap, context) {
-	return mapPostToPlatformContent(post, context, includedMap);
+	return {
+		results: contents,
+		hasMore: !!data.links?.next,
+		nextPageUrl: data.links?.next || null,
+		postIds: new Set(data.data.map(post => post.id))
+	};
 }
 
 // Helper to create author from post and context
