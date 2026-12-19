@@ -980,6 +980,11 @@ function parseSinglePost(item, data, context, isDetails=false) {
         }
     }
 
+    // PlatformNestedMediaContent is a feed-only type; the Engine can't convert it to content details.
+    if (isDetails && item.attributes.embed?.url) {
+        return mapToTextContent(item, context, data);
+    }
+
     return mapPostToPlatformContent(item, context, data);
 }
 
@@ -1465,6 +1470,13 @@ function buildAttachmentsHtml(post, includedLookup) {
 	return links.length ? '<p>Attachments:</p>' + links.join("") : '';
 }
 
+// Link to an embedded external video; http(s) only, since the URL comes from creator input.
+function buildEmbedLinkHtml(embed) {
+	if (!embed?.url || !/^https?:\/\//i.test(embed.url)) return '';
+	const label = (embed.provider ? embed.provider + ": " : "") + (embed.subject || embed.url);
+	return '<p><a href="' + escapeHtml(embed.url) + '" target="_blank">' + escapeHtml(label) + '</a></p>';
+}
+
 function escapeHtml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
@@ -1484,6 +1496,7 @@ function mapToTextContent(post, context, includedLookup) {
 	}
 
 	const contentUrl = addUrlHint(attrs.url || (BASE_URL + "/posts/" + post.id), 'isPatreonPostContent');
+	const embedHtml = buildEmbedLinkHtml(attrs.embed);
 	const attachmentsHtml = buildAttachmentsHtml(post, includedLookup);
 	// Attachment posts render as PlatformPostDetails (not article): Android's ArticleTextBlock installs
 	// no link handler, so the download <a> is inert there. PostDetailFragment makes it tappable.
@@ -1528,7 +1541,7 @@ function mapToTextContent(post, context, includedLookup) {
 		...base,
 		description,
 		textType: Type.Text.HTML,
-		content: (htmlContent || attrs?.teaser_text || "") + attachmentsHtml,
+		content: embedHtml + (htmlContent || attrs?.teaser_text || "") + attachmentsHtml,
 		images: [],
 		thumbnails: []
 	});
