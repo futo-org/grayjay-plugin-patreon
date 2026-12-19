@@ -671,7 +671,8 @@ source.getContentDetails = function (url) {
             throw new UnavailableException("This content is exclusive for members.");
         }
 
-        const campaign = postBody.included.find(a => a.type == 'campaign');
+        const campaignId = postBody.data.relationships.campaign.data.id;
+        const campaign = postBody.included.find(a => a.type == 'campaign' && a.id == campaignId);
         const channel = campaignToPlatformChannel({ campaign: { data : campaign }});
         return parseSinglePost(postBody.data, postBody, channel, true);
     } catch (error) {
