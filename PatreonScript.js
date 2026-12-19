@@ -1054,14 +1054,7 @@ function searchPosts(query, cursor) {
 			const campaignRef = post.relationships?.campaign?.data;
 			const campaign = campaignRef ? includedMap.get("campaign:" + campaignRef.id) : null;
 
-			const campaignContext = {
-				name: campaign?.attributes?.name,
-				url: campaign?.attributes?.url,
-				thumbnail: campaign?.attributes?.avatar_photo_image_urls?.thumbnail || campaign?.attributes?.avatar_photo_url,
-				subscribers: campaign?.attributes?.patron_count || 0
-			};
-
-			const content = mapPostToPlatformContent(post, campaignContext, includedMap);
+			const content = mapPostToPlatformContent(post, campaignToContext(campaign), includedMap);
 			if (content) {
 				contents.push(content);
 			}
@@ -1129,14 +1122,7 @@ function getHomeContent(url, previousPostIds) {
 		if (previousPostIds?.has(post.id) || !post.attributes?.current_user_can_view) continue;
 
 		const campaign = includedMap.get("campaign:" + post.relationships?.campaign?.data?.id);
-		const campaignContext = {
-			name: campaign?.attributes?.name,
-			url: campaign?.attributes?.url,
-			thumbnail: campaign?.attributes?.avatar_photo_image_urls?.thumbnail || campaign?.attributes?.avatar_photo_url,
-			subscribers: campaign?.attributes?.patron_count || 0
-		};
-
-		const content = mapPostToPlatformContent(post, campaignContext, includedMap);
+		const content = mapPostToPlatformContent(post, campaignToContext(campaign), includedMap);
 		if (content) {
 			contents.push(content);
 		}
@@ -1147,6 +1133,17 @@ function getHomeContent(url, previousPostIds) {
 		hasMore: !!data.links?.next,
 		nextPageUrl: data.links?.next || null,
 		postIds: new Set(data.data.map(post => post.id))
+	};
+}
+
+// Author fields for createAuthor; campaign is null when a post's campaign is missing from included.
+function campaignToContext(campaign) {
+	const attrs = campaign?.attributes;
+	return {
+		name: attrs?.name,
+		url: attrs?.url,
+		thumbnail: attrs?.avatar_photo_image_urls?.thumbnail || attrs?.avatar_photo_url,
+		subscribers: attrs?.patron_count || 0
 	};
 }
 
@@ -1351,13 +1348,7 @@ source.getContentRecommendations = function (url) {
 			return new ContentPager([], false);
 		}
 
-		// Create campaign context for posts
-		const campaignContext = {
-			name: campaign.attributes?.name,
-			url: campaign.attributes?.url,
-			thumbnail: campaign.attributes?.avatar_photo_image_urls?.thumbnail,
-			subscribers: campaign.attributes?.patron_count || 0
-		};
+		const campaignContext = campaignToContext(campaign);
 
 		const requestUrl = BASE_URL_API + "/related_posts/" + campaign.id + "/" + postId + "?" + buildQuery({
 			"include": "campaign,access_rules,access_rules.tier.null,attachments_media,audio,audio_preview.null,custom_thumbnail_media.null,drop,images,media,native_video_insights,poll.choices,poll.current_user_responses.user,poll.current_user_responses.choice,poll.current_user_responses.poll,shows.null,user,user_defined_tags,video.null,content_unlock_options.product_variant.null,content_unlock_options.reward.null,content_unlock_options.product_variant.collection.null,livestream,livestream.state,livestream.display,rss_synced_feed,post_new_comment_identity,post_new_comment_identity.avatar,post_new_comment_identity.community_profile,post_new_comment_identity.identity_badges",
