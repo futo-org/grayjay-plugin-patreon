@@ -674,7 +674,11 @@ source.getContentDetails = function (url) {
         const campaignId = postBody.data.relationships.campaign.data.id;
         const campaign = postBody.included.find(a => a.type == 'campaign' && a.id == campaignId);
         const channel = campaignToPlatformChannel({ campaign: { data : campaign }});
-        return parseSinglePost(postBody.data, postBody, channel, true);
+        const details = parseSinglePost(postBody.data, postBody, channel, true);
+        if (!details) {
+            throw new UnavailableException("This post type is not supported.");
+        }
+        return details;
     } catch (error) {
         if (error instanceof CaptchaRequiredException) throw error;
         if (error instanceof UnavailableException) throw error;
