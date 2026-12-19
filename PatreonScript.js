@@ -1457,12 +1457,16 @@ function buildAttachmentsHtml(post, includedLookup) {
 			: includedLookup?.included?.find(m => m.id === ref.id && m.type === "media");
 		const attrs = media?.attributes;
 		if (!attrs?.download_url) continue;
-		const name = (attrs.file_name || "Attachment").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+		const name = escapeHtml(attrs.file_name || "Attachment");
 		const mb = attrs.size_bytes ? attrs.size_bytes / 1048576 : 0;
 		const size = mb >= 1 ? mb.toFixed(1) + " MB" : (attrs.size_bytes ? Math.round(attrs.size_bytes / 1024) + " KB" : "");
-		links.push('<p><a href="' + attrs.download_url + '" target="_blank">' + name + '</a>' + (size ? " (" + size + ")" : "") + '</p>');
+		links.push('<p><a href="' + escapeHtml(attrs.download_url) + '" target="_blank">' + name + '</a>' + (size ? " (" + size + ")" : "") + '</p>');
 	}
 	return links.length ? '<p>Attachments:</p>' + links.join("") : '';
+}
+
+function escapeHtml(text) {
+	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 // Maps post to PlatformPostDetails (Desktop) or PlatformArticleDetails (Android) for text content
