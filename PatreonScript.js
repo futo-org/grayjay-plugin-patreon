@@ -359,9 +359,8 @@ source.getChannel = function (url) {
 				return channel;
 			}
 		} catch (error) {
-			if (error instanceof CaptchaRequiredException) throw error;
 			if (error.code === 404) throw new UnavailableException("Channel not found");
-			// Any other error: fall through to the legacy HTML scraper below.
+			throw error;
 		}
 	}
 
