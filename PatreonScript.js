@@ -1616,7 +1616,8 @@ function mapToVideoContent(post, context, includedLookup) {
 		thumbnails: new Thumbnails([
 			new Thumbnail(attrs.thumbnail?.url || attrs.image?.thumb_url, 1)
 		].filter(t => t.url)),
-		video: createVideoDescriptor(attrs.post_file)
+		video: createVideoDescriptor(attrs.post_file),
+		subtitles: createSubtitles(attrs.post_file)
 	});
 }
 
@@ -1647,7 +1648,8 @@ function mapToAudioContent(post, context, includedLookup) {
 				duration: attrs.post_file.duration,
 				requestModifier: PATREON_REQUEST_MODIFIER
 			})
-		])
+		]),
+		subtitles: createSubtitles(attrs.post_file)
 	});
 }
 
@@ -1908,6 +1910,14 @@ function createVideoDescriptor(postFile) {
 			})
 		]);
 	}
+}
+
+// Mux captions; the signed VTT URL loads without Patreon cookies or Referer.
+function createSubtitles(postFile) {
+	if (!postFile.transcript_url || postFile.closed_captions_enabled === false) {
+		return [];
+	}
+	return [{ name: "Captions", url: postFile.transcript_url, format: "text/vtt" }];
 }
 
 // Creates a Map for efficient lookup of included data
