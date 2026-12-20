@@ -1390,6 +1390,7 @@ source.getContentRecommendations = function (url) {
 		});
 
 		const content = data?.data
+			?.sort((first, second) => toUnixSeconds(second.attributes?.published_at) - toUnixSeconds(first.attributes?.published_at))
 			?.map(post => mapPostToPlatformContent(post, campaignContext, data))
 			?.filter(content => content != null) ?? [];
 
