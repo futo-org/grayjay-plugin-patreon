@@ -15,6 +15,15 @@ const URL_SEARCH_CREATORS = BASE_URL_API + "/search";
 const URL_SEARCH_POSTS = BASE_URL_API + "/search_feed/v1/post";
 const URL_USER = BASE_URL_API + "/current_user";
 const URL_STREAM = BASE_URL_API + "/stream";
+const URL_FEED = BASE_URL + "/feed";
+const URL_SECTION_FEED = BASE_URL_API + "/launcher_feed/v1/section_feed";
+
+// Post, campaign and media fields for Home, shared by /api/stream and the recommendation sections.
+const HOME_FIELDS = {
+	"fields[post]": "attachments_media,comment_count,content,content_json_string,content_teaser_text,current_user_can_view,created_at,embed,image,images,is_paid,like_count,patreon_url,post_file,post_type,post_metadata,published_at,teaser_text,thumbnail,title,url,video_preview",
+	"fields[campaign]": "name,url,vanity,avatar_photo_url,avatar_photo_image_urls,patron_count",
+	"fields[media]": "id,image_urls,display,download_url,metadata,file_name,state"
+};
 
 // Retry policy for transient HTTP failures (429 rate-limit, 5xx server errors).
 const HTTP_MAX_RETRIES = 3;
@@ -123,7 +132,7 @@ source.getHome = function () {
 		return new ContentPager([], false);
 	}
 
-	return new HomePager();
+	return new HomePager(isSettingEnabled(_settings?.homeShowRecommendations));
 };
 
 source.searchSuggestions = function (query) {
@@ -187,25 +196,98 @@ class SearchContentPager extends ContentPager {
 
 //Home Pager
 class HomePager extends ContentPager {
-	constructor() {
-		const initialData = getHomeContent();
-		super(initialData.results, initialData.hasMore);
+	constructor(showRecommendations) {
+		// Every post Home has shown, from the stream or as a recommendation, so neither repeats one.
+		const shownPostIds = new Set();
+		const initialData = parseHomeStream(httpGET(homeStreamRequest()), shownPostIds);
+		super(initialData.results, !!initialData.nextPageUrl);
 		this.nextPageUrl = initialData.nextPageUrl;
-		this.pagePostIds = initialData.postIds;
+		this.shownPostIds = shownPostIds;
+		// Page 1 stays stream-only so Home loads as fast as without recommendations.
+		this.recommendations = showRecommendations ? new HomeRecommendations(shownPostIds) : null;
 	}
 
+	// Recommendations only page along with the followed stream, so Home ends when the stream does.
 	nextPage() {
-		if (!this.nextPageUrl) {
-			this.hasMore = false;
-			return this;
+		const streamRequest = homeStreamRequest(this.nextPageUrl);
+		let streamData;
+		let recommended = [];
+
+		if (this.recommendations) {
+			const recommendationRequests = this.recommendations.nextRequests();
+			const responses = httpBatchGET([streamRequest].concat(recommendationRequests));
+			// The stream is parsed first, so a post in both lists counts as followed.
+			streamData = parseHomeStream(parseJsonBody(checkBatchResponse(responses[0], streamRequest).body), this.shownPostIds);
+			recommended = this.recommendations.readPage(recommendationRequests, responses.slice(1));
+		} else {
+			streamData = parseHomeStream(httpGET(streamRequest), this.shownPostIds);
 		}
 
-		const newData = getHomeContent(this.nextPageUrl, this.pagePostIds);
-		this.results = newData.results;
-		this.hasMore = newData.hasMore;
-		this.nextPageUrl = newData.nextPageUrl;
-		this.pagePostIds = newData.postIds;
+		this.results = streamData.results.concat(recommended);
+		this.nextPageUrl = streamData.nextPageUrl;
+		this.hasMore = !!this.nextPageUrl;
 		return this;
+	}
+}
+
+// Patreon's web Home (/feed) is a list of sections paged through section_feed. Sections mix followed creators
+// with recommendations, so posts from followed creators are dropped: the stream already has them.
+class HomeRecommendations {
+	constructor(shownPostIds) {
+		this.sectionUrls = null; // null until the /feed page is read
+		this.sectionIndex = 0;
+		this.followedCampaignIds = null;
+		this.shownPostIds = shownPostIds;
+	}
+
+	nextRequests() {
+		if (this.sectionUrls === null) {
+			return [
+				{ url: URL_FEED, useAuthenticated: true },
+				{ url: URL_USER + "?" + buildQuery({ "include": "active_memberships.campaign", "fields[campaign]": "name" }), useAuthenticated: true }
+			];
+		}
+		return this.sectionUrls.length > 0 ? [sectionFeedRequest(this.sectionUrls[this.sectionIndex])] : [];
+	}
+
+	readPage(requests, responses) {
+		try {
+			if (this.sectionUrls === null) {
+				this.sectionUrls = parseFeedSectionUrls(checkBatchResponse(responses[0], requests[0]).body);
+				this.followedCampaignIds = parseFollowedCampaignIds(parseJsonBody(checkBatchResponse(responses[1], requests[1]).body));
+				if (this.sectionUrls.length === 0) {
+					throw new ScriptException("No sections found on the feed page");
+				}
+				return this.readSection(httpGET(sectionFeedRequest(this.sectionUrls[0])));
+			}
+			if (requests.length === 0) {
+				return [];
+			}
+			return this.readSection(parseJsonBody(checkBatchResponse(responses[0], requests[0]).body));
+		} catch (error) {
+			if (error instanceof CaptchaRequiredException) {
+				throw error;
+			}
+			// Recommendations are optional: stop them and keep the followed posts coming.
+			trace("Home recommendations stopped: " + error.message);
+			this.sectionUrls = [];
+			return [];
+		}
+	}
+
+	// Takes one page from each section in turn, so a section with only followed creators doesn't hold up the rest.
+	readSection(data) {
+		const posts = parseRecommendedPosts(data, this.followedCampaignIds, this.shownPostIds);
+		if (data.links?.next) {
+			this.sectionUrls[this.sectionIndex] = data.links.next;
+			this.sectionIndex++;
+		} else {
+			this.sectionUrls.splice(this.sectionIndex, 1);
+		}
+		if (this.sectionIndex >= this.sectionUrls.length) {
+			this.sectionIndex = 0;
+		}
+		return posts;
 	}
 }
 
@@ -1100,35 +1182,38 @@ function toUnixSeconds(dateString) {
 
 
 /**
- * Posts from followed creators, newest first (/api/launcher/cards returns 404 since Dec 2026).
+ * Request for a page of posts from followed creators, newest first (/api/launcher/cards returns 404 since Dec 2026).
  * @param {string} [url] links.next of the previous page
- * @param {Set<string>} [previousPostIds] the cursor is the last published_at and is inclusive,
- *   so the previous page's boundary posts come back and are skipped
- * @returns {{results: Array, hasMore: boolean, nextPageUrl: ?string, postIds: Set<string>}}
  */
-function getHomeContent(url, previousPostIds) {
-	// url, when present, is a verbatim links.next cursor URL; never rebuild it.
-	const requestUrl = url || (URL_STREAM + "?" + buildQuery({
-		"include": "campaign,images,audio,attachments_media",
-		"fields[campaign]": "name,url,vanity,avatar_photo_url,avatar_photo_image_urls,patron_count",
-		"fields[post]": "attachments_media,comment_count,content,content_json_string,content_teaser_text,current_user_can_view,created_at,embed,image,images,is_paid,like_count,patreon_url,post_file,post_type,post_metadata,published_at,teaser_text,thumbnail,title,url,video_preview",
-		"fields[media]": "id,image_urls,display,download_url,metadata,file_name,state",
-		"filter[is_following]": "true",
-		"page[count]": HOME_PAGE_SIZE,
-		"json-api-version": "1.0",
-		"json-api-use-default-includes": "false"
-	}));
+function homeStreamRequest(url) {
+	return {
+		// url, when present, is a verbatim links.next cursor URL; never rebuild it.
+		url: url || (URL_STREAM + "?" + buildQuery({
+			"include": "campaign,images,audio,attachments_media",
+			...HOME_FIELDS,
+			"filter[is_following]": "true",
+			"page[count]": HOME_PAGE_SIZE,
+			"json-api-version": "1.0",
+			"json-api-use-default-includes": "false"
+		})),
+		useAuthenticated: true
+	};
+}
 
-	const data = httpGET({
-		url: requestUrl,
-		useAuthenticated: true,
-		parseResponse: true
-	});
-
+/**
+ * @param {Object} data a parsed /api/stream page
+ * @param {Set<string>} shownPostIds posts Home already showed, skipped here; this page's posts are added.
+ *   The cursor is the last published_at and is inclusive, so the previous page's boundary posts come back
+ * @returns {{results: Array, nextPageUrl: ?string}}
+ */
+function parseHomeStream(data, shownPostIds) {
 	const includedMap = createIncludedLookupMap(data.included);
 	const contents = [];
 	for (const post of data.data) {
-		if (previousPostIds?.has(post.id) || !post.attributes?.current_user_can_view) continue;
+		if (shownPostIds.has(post.id) || !post.attributes?.current_user_can_view) {
+			continue;
+		}
+		shownPostIds.add(post.id);
 
 		const campaign = includedMap.get("campaign:" + post.relationships?.campaign?.data?.id);
 		const content = mapPostToPlatformContent(post, campaignToContext(campaign), includedMap);
@@ -1139,10 +1224,76 @@ function getHomeContent(url, previousPostIds) {
 
 	return {
 		results: contents,
-		hasMore: !!data.links?.next,
-		nextPageUrl: data.links?.next || null,
-		postIds: new Set(data.data.map(post => post.id))
+		nextPageUrl: data.links?.next || null
 	};
+}
+
+// The section cursors exist only in the page's Next.js flight data; no API lists the sections.
+function parseFeedSectionUrls(html) {
+	let flight = "";
+	for (const chunk of html.matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g)) {
+		flight += JSON.parse(chunk[1]);
+	}
+
+	const urls = [];
+	for (const pagination of flight.matchAll(/"pagination":\{"cursor":"([^"]+)","path":"\/launcher_feed\/v1\/section_feed"\}/g)) {
+		// The web client derives include and fields from its schema; without them items come back as bare ids.
+		urls.push(URL_SECTION_FEED + "?" + buildQuery({
+			"page[cursor]": pagination[1],
+			"page[size]": 8,
+			"include": "card_post.post,card_post.post.campaign,card_post.post.images,card_post.post.audio,card_post.post.attachments_media,card_quick_post.post,card_quick_post.post.campaign,card_quick_post.post.images,card_quick_post.post.audio,card_quick_post.post.attachments_media",
+			"fields[launcher-feed-item]": "recsplanation",
+			...HOME_FIELDS,
+			"json-api-version": "1.0",
+			"json-api-use-default-includes": "false",
+			"json-api-use-default-fields": "false"
+		}));
+	}
+	return urls;
+}
+
+// url is a built section URL or a verbatim links.next, which keeps every param.
+function sectionFeedRequest(url) {
+	return {
+		url: url,
+		useAuthenticated: true,
+		headers: Object.assign({}, PATREON_REQUEST_MODIFIER.headers, {
+			"Accept": "application/vnd.api+json",
+			"Home-Capabilities": "qpost,feedback_modal,membership_feed"
+		})
+	};
+}
+
+function parseFollowedCampaignIds(data) {
+	const includedMap = createIncludedLookupMap(data.included);
+	return new Set(data.data.relationships.active_memberships.data.map(membership =>
+		includedMap.get(membership.type + ":" + membership.id).relationships.campaign.data.id));
+}
+
+function parseRecommendedPosts(data, followedCampaignIds, seenPostIds) {
+	const includedMap = createIncludedLookupMap(data.included);
+	const contents = [];
+	for (const item of data.data) {
+		// Items with other card types have neither relationship; the web client skips them too.
+		const cardRef = item.relationships?.card_post?.data ?? item.relationships?.card_quick_post?.data;
+		if (!cardRef) {
+			continue;
+		}
+
+		const postRef = includedMap.get(cardRef.type + ":" + cardRef.id)?.relationships?.post?.data;
+		const post = postRef ? includedMap.get("post:" + postRef.id) : null;
+		const campaignId = post?.relationships?.campaign?.data?.id;
+		if (!post || followedCampaignIds.has(campaignId) || seenPostIds.has(post.id) || !post.attributes?.current_user_can_view) {
+			continue;
+		}
+
+		seenPostIds.add(post.id);
+		const content = mapPostToPlatformContent(post, campaignToContext(includedMap.get("campaign:" + campaignId)), includedMap);
+		if (content) {
+			contents.push(content);
+		}
+	}
+	return contents;
 }
 
 // Author fields for createAuthor; campaign is null when a post's campaign is missing from included.

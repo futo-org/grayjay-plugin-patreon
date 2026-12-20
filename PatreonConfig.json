@@ -103,6 +103,13 @@
 			"default": "false"
 		},
 		{
+			"variable": "homeShowRecommendations",
+			"name": "Show recommended posts",
+			"description": "Adds posts Patreon recommends from creators you don't follow to Home, after the followed posts of each page from the second page on. Sends extra requests while scrolling.",
+			"type": "Boolean",
+			"default": "false"
+		},
+		{
 			"variable": "playlistsHeader",
 			"name": "Playlists",
 			"description": "Settings for creator collections shown as playlists.",
