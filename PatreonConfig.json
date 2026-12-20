@@ -7,7 +7,7 @@
 	"sourceUrl": "https://plugins.grayjay.app/Patreon/PatreonConfig.json",
 	"repositoryUrl": "https://gitlab.futo.org/videostreaming/plugins/patreon",
 	"scriptUrl": "./PatreonScript.js",
-	"version": 31,
+	"version": 32,
 
 	"iconUrl": "./patreon_logo.png",
 	"id": "aac9e9f0-24b5-11ee-be56-0242ac120002",
@@ -22,6 +22,13 @@
 		"patreon.com"
 	],
 	"changelog": {
+		"32": [
+			"Feature: New setting to show recommended posts from creators you don't follow in Home, after your followed posts from the second page on (off by default);",
+			"Feature: New setting to hide posts from followed creators in Home;",
+			"Feature: New settings to turn off comments and recommendations on a post's page;",
+			"Feature: Captions on Patreon-hosted videos when the creator has them turned on;",
+			"Improvement: Recommendations on a post are sorted from newest to oldest;"
+		],
 		"31": [
 			"Fix: Home showing no posts;",
 			"Fix: Video and audio post links without a title in the URL (patreon.com/posts/<id>) not opening;",
