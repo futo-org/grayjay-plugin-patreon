@@ -103,6 +103,13 @@
 			"default": "false"
 		},
 		{
+			"variable": "homeShowFollowedPosts",
+			"name": "Show posts from followed creators",
+			"description": "When off, Home shows only recommended posts, starting on the first page. With recommended posts also off, Home is empty.",
+			"type": "Boolean",
+			"default": "true"
+		},
+		{
 			"variable": "homeShowRecommendations",
 			"name": "Show recommended posts",
 			"description": "Adds posts Patreon recommends from creators you don't follow to Home, after the followed posts of each page from the second page on. Sends extra requests while scrolling.",

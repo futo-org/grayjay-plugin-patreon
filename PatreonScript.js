@@ -131,8 +131,12 @@ source.getHome = function () {
 	if (!bridge.isLoggedIn()) {
 		return new ContentPager([], false);
 	}
+	const showRecommendations = isSettingEnabled(_settings?.homeShowRecommendations);
+	if (!isSettingEnabled(_settings?.homeShowFollowedPosts ?? true)) {
+		return showRecommendations ? new RecommendedHomePager() : new ContentPager([], false);
+	}
 
-	return new HomePager(isSettingEnabled(_settings?.homeShowRecommendations));
+	return new HomePager(showRecommendations);
 };
 
 source.searchSuggestions = function (query) {
@@ -204,7 +208,7 @@ class HomePager extends ContentPager {
 		this.nextPageUrl = initialData.nextPageUrl;
 		this.shownPostIds = shownPostIds;
 		// Page 1 stays stream-only so Home loads as fast as without recommendations.
-		this.recommendations = showRecommendations ? new HomeRecommendations(shownPostIds) : null;
+		this.recommendations = showRecommendations ? new HomeRecommendations(shownPostIds, false) : null;
 	}
 
 	// Recommendations only page along with the followed stream, so Home ends when the stream does.
@@ -230,14 +234,48 @@ class HomePager extends ContentPager {
 	}
 }
 
+// Home with followed creators hidden: recommendations are the whole feed, so they start on page 1.
+class RecommendedHomePager extends ContentPager {
+	constructor() {
+		const recommendations = new HomeRecommendations(new Set(), true);
+		super(recommendations.fetchPage(), recommendations.hasMore());
+		this.recommendations = recommendations;
+	}
+
+	nextPage() {
+		this.results = this.recommendations.fetchPage();
+		this.hasMore = this.recommendations.hasMore();
+		return this;
+	}
+}
+
 // Patreon's web Home (/feed) is a list of sections paged through section_feed. Sections mix followed creators
 // with recommendations, so posts from followed creators are dropped: the stream already has them.
 class HomeRecommendations {
-	constructor(shownPostIds) {
+	// throwErrors: without the followed stream beside them, failures must reach the user instead of emptying Home.
+	constructor(shownPostIds, throwErrors) {
 		this.sectionUrls = null; // null until the /feed page is read
 		this.sectionIndex = 0;
 		this.followedCampaignIds = null;
 		this.shownPostIds = shownPostIds;
+		this.throwErrors = throwErrors;
+	}
+
+	hasMore() {
+		return this.sectionUrls === null || this.sectionUrls.length > 0;
+	}
+
+	// Sends the requests itself, for RecommendedHomePager.
+	fetchPage() {
+		let requests = this.nextRequests();
+		let posts = this.readPage(requests, httpBatchGET(requests));
+		// A section page can hold only followed creators: try each section once more before returning an empty page.
+		const sectionCount = this.sectionUrls.length;
+		for (let attempt = 0; posts.length === 0 && this.hasMore() && attempt < sectionCount; attempt++) {
+			requests = this.nextRequests();
+			posts = this.readPage(requests, httpBatchGET(requests));
+		}
+		return posts;
 	}
 
 	nextRequests() {
@@ -265,7 +303,7 @@ class HomeRecommendations {
 			}
 			return this.readSection(parseJsonBody(checkBatchResponse(responses[0], requests[0]).body));
 		} catch (error) {
-			if (error instanceof CaptchaRequiredException) {
+			if (error instanceof CaptchaRequiredException || this.throwErrors) {
 				throw error;
 			}
 			// Recommendations are optional: stop them and keep the followed posts coming.
