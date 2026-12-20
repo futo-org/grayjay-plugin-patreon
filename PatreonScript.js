@@ -807,6 +807,9 @@ source.getContentDetails = function (url) {
 
 //Comments
 source.getComments = function (url, page = 0) {
+	if (!isSettingEnabled(_settings?.enableComments ?? true)) {
+		return new CommentPager([], false);
+	}
 
 	const id = getPostIdFromUrl(url);
 	if (!id)
@@ -1528,6 +1531,10 @@ function mapPostToPlatformContent(post, context, includedLookup) {
 }
 
 source.getContentRecommendations = function (url) {
+	if (!isSettingEnabled(_settings?.enableRecommendations ?? true)) {
+		return new ContentPager([], false);
+	}
+
 	const postId = getPostIdFromUrl(url);
 
 	if (!postId) {

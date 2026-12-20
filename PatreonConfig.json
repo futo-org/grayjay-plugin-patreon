@@ -117,6 +117,20 @@
 			"default": "false"
 		},
 		{
+			"variable": "enableComments",
+			"name": "Enable comments",
+			"description": "Loads the comments of a post. When off, no comments are shown and no comment requests are sent.",
+			"type": "Boolean",
+			"default": "true"
+		},
+		{
+			"variable": "enableRecommendations",
+			"name": "Enable recommendations",
+			"description": "Loads other posts from the same creator below a post. When off, no recommendations are shown and no recommendation requests are sent.",
+			"type": "Boolean",
+			"default": "true"
+		},
+		{
 			"variable": "playlistsHeader",
 			"name": "Playlists",
 			"description": "Settings for creator collections shown as playlists.",
