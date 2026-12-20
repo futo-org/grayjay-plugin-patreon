@@ -1773,11 +1773,8 @@ function buildQuery(params) {
  */
 // Performs the GET with retry + captcha detection + error handling; returns the raw response.
 // resp.url is the final URL after redirects (also resp.body / resp.code / resp.headers / resp.isOk).
-function httpRequest({ url, useAuthenticated = false, headers = null }) {
+function httpRequest({ url, useAuthenticated = false, headers = null }, maxRetries = maxRequestRetries()) {
 	const localHeaders = headers ?? PATREON_REQUEST_MODIFIER.headers;
-
-	// Advanced setting: when disabled, make a single attempt (no retries).
-	const maxRetries = isSettingEnabled(_settings?.useRequestRetries ?? true) ? HTTP_MAX_RETRIES : 0;
 
 	let resp;
 	for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -1787,11 +1784,8 @@ function httpRequest({ url, useAuthenticated = false, headers = null }) {
 
 		// Surface Cloudflare challenges immediately; retry only transient 429/5xx.
 		throwIfCaptcha(resp);
-		const retriable = resp.code === HTTP_STATUS_TOO_MANY_REQUESTS || resp.code >= HTTP_STATUS_SERVER_ERROR_MIN;
-		if (!retriable || attempt === maxRetries) {
-			const error = new ScriptException("Request [" + url + "] failed with code [" + resp.code + "]");
-			error.code = resp.code;
-			throw error;
+		if (!isRetriable(resp) || attempt === maxRetries) {
+			throw requestFailedException(url, resp.code);
 		}
 
 		bridge.sleep(HTTP_RETRY_BASE_DELAY_MS * (attempt + 1));
@@ -1800,13 +1794,55 @@ function httpRequest({ url, useAuthenticated = false, headers = null }) {
 	return resp;
 }
 
+// Advanced setting: when disabled, make a single attempt (no retries).
+function maxRequestRetries() {
+	return isSettingEnabled(_settings?.useRequestRetries ?? true) ? HTTP_MAX_RETRIES : 0;
+}
+
+function isRetriable(resp) {
+	return resp.code === HTTP_STATUS_TOO_MANY_REQUESTS || resp.code >= HTTP_STATUS_SERVER_ERROR_MIN;
+}
+
+function requestFailedException(url, code) {
+	const error = new ScriptException("Request [" + url + "] failed with code [" + code + "]");
+	error.code = code;
+	return error;
+}
+
+// Sends the requests ({url, useAuthenticated, headers}) in parallel; check each response with checkBatchResponse.
+function httpBatchGET(requests) {
+	const batch = http.batch();
+	for (const request of requests) {
+		batch.GET(request.url, request.headers ?? PATREON_REQUEST_MODIFIER.headers, request.useAuthenticated);
+	}
+	return batch.execute();
+}
+
+// Applies httpRequest's captcha check and retry policy to a batch response; retries run one by one.
+function checkBatchResponse(resp, request) {
+	if (resp.isOk) {
+		return resp;
+	}
+	throwIfCaptcha(resp);
+	if (!isRetriable(resp) || maxRequestRetries() === 0) {
+		throw requestFailedException(request.url, resp.code);
+	}
+	bridge.sleep(HTTP_RETRY_BASE_DELAY_MS);
+	// The batch request was the first attempt.
+	return httpRequest(request, maxRequestRetries() - 1);
+}
+
 // Convenience wrapper over httpRequest: parses the JSON body; parseResponse:false returns the raw body.
 function httpGET(options) {
 	const resp = httpRequest(options);
 	if (options.parseResponse === false) {
 		return resp.body;
 	}
-	const json = JSON.parse(resp.body);
+	return parseJsonBody(resp.body);
+}
+
+function parseJsonBody(body) {
+	const json = JSON.parse(body);
 	if (json.errors && json.errors.length > 0) {
 		throw new ScriptException(json.errors[0].message || "API returned errors");
 	}
