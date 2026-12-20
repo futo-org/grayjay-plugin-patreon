@@ -96,11 +96,23 @@
 	},
 	"settings": [
 		{
+			"variable": "contentHeader",
+			"name": "Content",
+			"description": "Settings for posts in every list: Home, channels, search and playlists.",
+			"type": "Header"
+		},
+		{
 			"variable": "hideUnpaidContent",
 			"name": "Hide unpaid content",
 			"description": "Hides content you do not have access for due to missing payment",
 			"type": "Boolean",
 			"default": "false"
+		},
+		{
+			"variable": "homeHeader",
+			"name": "Home",
+			"description": "Settings for the Home feed.",
+			"type": "Header"
 		},
 		{
 			"variable": "homeShowFollowedPosts",
@@ -115,6 +127,12 @@
 			"description": "Adds posts Patreon recommends from creators you don't follow to Home, after the followed posts of each page from the second page on. Sends extra requests while scrolling.",
 			"type": "Boolean",
 			"default": "false"
+		},
+		{
+			"variable": "postHeader",
+			"name": "Post page",
+			"description": "Settings for the page of a single post.",
+			"type": "Header"
 		},
 		{
 			"variable": "enableComments",
